@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import { getLevelFromXp, getXpProgress, getNextLevel, LEVELS } from '../../lib/constants'
-import { format, startOfMonth, endOfMonth } from 'date-fns'
+import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek } from 'date-fns'
 import toast from 'react-hot-toast'
 
 const AVATAR_OPTIONS = ['💩', '🚽', '👑', '🪄', '🏆', '🌟', '💎', '🔥', '⚔️', '🛡️', '🎖️', '🏰']
@@ -26,19 +26,37 @@ export default function ProfileScreen() {
     const now = new Date()
     const monthStart = startOfMonth(now)
     const monthEnd = endOfMonth(now)
+    const weekStart = startOfWeek(now, { weekStartsOn: 1 })
+    const weekEnd = endOfWeek(now, { weekStartsOn: 1 })
 
-    const [logsRes, globalRes] = await Promise.all([
+    const [logsRes, weekLogsRes, usersRes] = await Promise.all([
       supabase.from('poop_logs').select('*').eq('user_id', user.id),
-      supabase.from('users').select('id, display_name, avatar_emoji, streak_count, xp, level').order('streak_count', { ascending: false }).limit(10),
+      supabase.from('poop_logs')
+        .select('user_id, logged_at')
+        .gte('logged_at', weekStart.toISOString())
+        .lte('logged_at', weekEnd.toISOString())
+        .order('logged_at', { ascending: true }),
+      supabase.from('users').select('id, display_name, avatar_emoji'),
     ])
 
     const allLogs = logsRes.data || []
     const monthLogs = allLogs.filter(l => new Date(l.logged_at) >= monthStart && new Date(l.logged_at) <= monthEnd)
-    const totalLogs = allLogs.length
-    const monthTotal = monthLogs.length
+    setStats({ totalLogs: allLogs.length, monthTotal: monthLogs.length })
 
-    setStats({ totalLogs, monthTotal })
-    setGlobalLeaderboard(globalRes.data || [])
+    // Build weekly leaderboard: count per user, tiebreak by earliest poop (asc)
+    const userMap = Object.fromEntries((usersRes.data || []).map(u => [u.id, u]))
+    const weekMap = {}
+    for (const log of (weekLogsRes.data || [])) {
+      if (!weekMap[log.user_id]) weekMap[log.user_id] = { count: 0, earliest: log.logged_at }
+      weekMap[log.user_id].count += 1
+    }
+    const leaderboard = Object.entries(weekMap)
+      .map(([uid, { count, earliest }]) => ({ ...userMap[uid], id: uid, count, earliest }))
+      .filter(e => e.display_name)
+      .sort((a, b) => b.count - a.count || new Date(a.earliest) - new Date(b.earliest))
+      .slice(0, 10)
+
+    setGlobalLeaderboard(leaderboard)
     setLoading(false)
   }, [user])
 
@@ -156,23 +174,32 @@ export default function ProfileScreen() {
         </div>
       )}
 
-      {/* Global Leaderboard */}
+      {/* Global Weekly Leaderboard */}
       <div className="rounded-2xl p-4 mb-4 border border-amber-800" style={{ background: '#2d1a00' }}>
-        <p className="text-xs font-bold text-amber-500 uppercase tracking-wide mb-3">🌍 Global Streak Leaders</p>
-        {globalLeaderboard.map((u, i) => (
-          <div key={u.id} className={`flex items-center gap-3 py-2 ${i < globalLeaderboard.length - 1 ? 'border-b border-amber-900' : ''}`}>
-            <span className="text-base w-6 text-center font-black text-amber-400">
-              {i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`}
-            </span>
-            <span className="text-xl">{u.avatar_emoji || '💩'}</span>
-            <div className="flex-1">
-              <p className={`font-bold text-sm ${u.id === user.id ? 'text-yellow-300' : 'text-amber-200'}`}>
-                {u.display_name} {u.id === user.id ? '(you)' : ''}
-              </p>
+        <div className="flex items-center justify-between mb-1">
+          <p className="text-xs font-bold text-amber-500 uppercase tracking-wide">🌍 This Week's Top Flushers</p>
+          <span className="text-xs text-amber-700">Resets Monday</span>
+        </div>
+        <p className="text-amber-700 text-xs mb-3">Tiebreaker: earliest first poop wins 🌅</p>
+        {globalLeaderboard.length === 0 ? (
+          <p className="text-amber-800 text-sm text-center py-4">No deposits yet this week!</p>
+        ) : (
+          globalLeaderboard.map((u, i) => (
+            <div key={u.id} className={`flex items-center gap-3 py-2 ${i < globalLeaderboard.length - 1 ? 'border-b border-amber-900' : ''}`}>
+              <span className="text-base w-6 text-center font-black text-amber-400">
+                {i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`}
+              </span>
+              <span className="text-xl">{u.avatar_emoji || '💩'}</span>
+              <div className="flex-1">
+                <p className={`font-bold text-sm ${u.id === user.id ? 'text-yellow-300' : 'text-amber-200'}`}>
+                  {u.display_name} {u.id === user.id ? '(you)' : ''}
+                </p>
+                <p className="text-amber-700 text-xs">First: {format(new Date(u.earliest), 'EEE h:mm a')}</p>
+              </div>
+              <span className="text-yellow-300 font-black text-base">{u.count} 💩</span>
             </div>
-            <span className="text-amber-400 font-black text-sm">{u.streak_count || 0} 🔥</span>
-          </div>
-        ))}
+          ))
+        )}
       </div>
 
       {/* Change password */}
