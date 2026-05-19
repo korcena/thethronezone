@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
-import { format, startOfMonth, endOfMonth, startOfDay, endOfDay, getDaysInMonth, getDay } from 'date-fns'
+import { format, startOfMonth, endOfMonth, startOfDay, endOfDay, startOfWeek, endOfWeek, getDaysInMonth, getDay, isToday } from 'date-fns'
 import { getHeatColor, HEAT_MAP_COLORS } from '../../lib/constants'
 import toast from 'react-hot-toast'
 
@@ -34,6 +34,10 @@ export default function GroupsScreen() {
     const now = new Date()
     const monthStart = startOfMonth(now)
     const monthEnd = endOfMonth(now)
+    const weekStart = startOfWeek(now)
+    const weekEnd = endOfWeek(now)
+    const todayStart = startOfDay(now)
+    const todayEnd = endOfDay(now)
 
     const { data: members } = await supabase.from('group_members').select('user_id, users(username, display_name, avatar_emoji)').eq('group_id', group.id)
     if (!members) return
@@ -41,18 +45,43 @@ export default function GroupsScreen() {
     const memberIds = members.map(m => m.user_id)
     const memberCount = memberIds.length
 
-    const { data: logs } = await supabase.from('poop_logs').select('*')
-      .in('user_id', memberIds)
-      .gte('logged_at', monthStart.toISOString())
-      .lte('logged_at', monthEnd.toISOString())
+    const [{ data: monthLogs }, { data: weekLogs }, { data: todayLogs }, { data: allRecentLogs }] = await Promise.all([
+      supabase.from('poop_logs').select('*').in('user_id', memberIds)
+        .gte('logged_at', monthStart.toISOString()).lte('logged_at', monthEnd.toISOString()),
+      supabase.from('poop_logs').select('user_id').in('user_id', memberIds)
+        .gte('logged_at', weekStart.toISOString()).lte('logged_at', weekEnd.toISOString()),
+      supabase.from('poop_logs').select('user_id').in('user_id', memberIds)
+        .gte('logged_at', todayStart.toISOString()).lte('logged_at', todayEnd.toISOString()),
+      supabase.from('poop_logs').select('user_id, logged_at').in('user_id', memberIds)
+        .order('logged_at', { ascending: false }),
+    ])
 
-    if (!logs) return
+    const logs = monthLogs || []
+
+    const lastPoopByUser = {}
+    ;(allRecentLogs || []).forEach(l => {
+      if (!lastPoopByUser[l.user_id]) lastPoopByUser[l.user_id] = l.logged_at
+    })
+
+    const todayCountByUser = {}
+    ;(todayLogs || []).forEach(l => { todayCountByUser[l.user_id] = (todayCountByUser[l.user_id] || 0) + 1 })
+
+    const weekCountByUser = {}
+    ;(weekLogs || []).forEach(l => { weekCountByUser[l.user_id] = (weekCountByUser[l.user_id] || 0) + 1 })
 
     const daysInMonth = getDaysInMonth(now)
     const leaderboard = members.map(m => {
       const count = logs.filter(l => l.user_id === m.user_id).length
       return { ...m.users, user_id: m.user_id, count }
     }).sort((a, b) => b.count - a.count).slice(0, 3)
+
+    const roster = members.map(m => ({
+      ...m.users,
+      user_id: m.user_id,
+      todayCount: todayCountByUser[m.user_id] || 0,
+      weekCount: weekCountByUser[m.user_id] || 0,
+      lastPoop: lastPoopByUser[m.user_id] || null,
+    })).sort((a, b) => b.todayCount - a.todayCount || b.weekCount - a.weekCount)
 
     const heatmap = []
     for (let d = 1; d <= daysInMonth; d++) {
@@ -75,7 +104,7 @@ export default function GroupsScreen() {
     const totalLogs = logs.length
     const avgPerDay = memberCount > 0 ? (totalLogs / (memberCount * daysElapsed)).toFixed(1) : 0
 
-    setGroupData({ leaderboard, heatmap, members, totalLogs, avgPerDay, mostActiveDay: dayNames[maxDow], monthStart, memberCount })
+    setGroupData({ leaderboard, roster, heatmap, members, totalLogs, avgPerDay, mostActiveDay: dayNames[maxDow], monthStart, memberCount })
   }
 
   async function createGroup() {
@@ -225,6 +254,50 @@ function GroupDetail({ group, data, onBack }) {
             <p className="text-yellow-300 font-black text-xl">{data.totalLogs}</p>
             <p className="text-amber-600 text-xs leading-tight">Total this month</p>
           </div>
+        </div>
+      </div>
+
+      {/* Members Roster */}
+      <div className="px-4 mb-5">
+        <p className="text-xs font-bold text-amber-500 uppercase tracking-wide mb-3">👥 Members ({data.memberCount})</p>
+        <div className="rounded-2xl border border-amber-800 overflow-hidden" style={{ background: '#2d1a00' }}>
+          {/* Header row */}
+          <div className="grid grid-cols-12 px-4 py-2 border-b border-amber-900">
+            <div className="col-span-5 text-xs text-amber-600 font-bold uppercase tracking-wide">Member</div>
+            <div className="col-span-2 text-xs text-amber-600 font-bold uppercase tracking-wide text-center">Today</div>
+            <div className="col-span-2 text-xs text-amber-600 font-bold uppercase tracking-wide text-center">Week</div>
+            <div className="col-span-3 text-xs text-amber-600 font-bold uppercase tracking-wide text-right">Last 💩</div>
+          </div>
+          {data.roster.map((member, i) => {
+            const lastDate = member.lastPoop ? new Date(member.lastPoop) : null
+            const lastLabel = lastDate
+              ? isToday(lastDate)
+                ? format(lastDate, 'h:mm a')
+                : format(lastDate, 'MMM d')
+              : '—'
+            return (
+              <div key={member.user_id}
+                className={`grid grid-cols-12 items-center px-4 py-3 ${i < data.roster.length - 1 ? 'border-b border-amber-900' : ''}`}>
+                <div className="col-span-5 flex items-center gap-2 min-w-0">
+                  <span className="text-xl shrink-0">{member.avatar_emoji || '💩'}</span>
+                  <span className="text-yellow-200 font-bold text-sm truncate">{member.display_name || member.username}</span>
+                </div>
+                <div className="col-span-2 text-center">
+                  <span className={`font-black text-base ${member.todayCount > 0 ? 'text-yellow-300' : 'text-amber-800'}`}>
+                    {member.todayCount > 0 ? member.todayCount : '—'}
+                  </span>
+                </div>
+                <div className="col-span-2 text-center">
+                  <span className={`font-bold text-sm ${member.weekCount > 0 ? 'text-amber-400' : 'text-amber-800'}`}>
+                    {member.weekCount > 0 ? member.weekCount : '—'}
+                  </span>
+                </div>
+                <div className="col-span-3 text-right">
+                  <span className="text-amber-500 text-xs font-medium">{lastLabel}</span>
+                </div>
+              </div>
+            )
+          })}
         </div>
       </div>
 
