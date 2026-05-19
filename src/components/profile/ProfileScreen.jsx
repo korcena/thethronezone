@@ -16,6 +16,10 @@ export default function ProfileScreen() {
   const [avatar, setAvatar] = useState(profile?.avatar_emoji || '💩')
   const [stats, setStats] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [showChangePassword, setShowChangePassword] = useState(false)
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [changingPassword, setChangingPassword] = useState(false)
 
   const fetchData = useCallback(async () => {
     if (!user) return
@@ -39,6 +43,19 @@ export default function ProfileScreen() {
   }, [user])
 
   useEffect(() => { fetchData() }, [fetchData])
+
+  async function changePassword() {
+    if (newPassword !== confirmPassword) { toast.error('Passwords do not match!'); return }
+    if (newPassword.length < 6) { toast.error('Password must be at least 6 characters'); return }
+    setChangingPassword(true)
+    const { error } = await supabase.auth.updateUser({ password: newPassword })
+    setChangingPassword(false)
+    if (error) { toast.error(error.message); return }
+    toast.success('Password updated! 👑')
+    setNewPassword('')
+    setConfirmPassword('')
+    setShowChangePassword(false)
+  }
 
   async function saveProfile() {
     const { error } = await supabase.from('users').update({ display_name: displayName, avatar_emoji: avatar }).eq('id', user.id)
@@ -156,6 +173,60 @@ export default function ProfileScreen() {
             <span className="text-amber-400 font-black text-sm">{u.streak_count || 0} 🔥</span>
           </div>
         ))}
+      </div>
+
+      {/* Change password */}
+      <div className="mb-3">
+        <button
+          onClick={() => setShowChangePassword(!showChangePassword)}
+          className="w-full py-3 rounded-xl border border-amber-800 text-amber-500 font-bold text-sm"
+        >
+          🔑 Change Password
+        </button>
+        {showChangePassword && (
+          <div className="rounded-2xl p-4 mt-2 border border-amber-800 animate-slide-up space-y-3" style={{ background: '#2d1a00' }}>
+            <div>
+              <label className="block text-xs font-semibold text-amber-400 mb-1.5 uppercase tracking-wide">New Password</label>
+              <input
+                type="password"
+                value={newPassword}
+                onChange={e => setNewPassword(e.target.value)}
+                placeholder="••••••••"
+                minLength={6}
+                className="w-full rounded-xl px-4 py-3 text-sm text-yellow-100 placeholder-amber-700 border border-amber-800 focus:border-amber-500 focus:outline-none"
+                style={{ background: '#1a0f00' }}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-amber-400 mb-1.5 uppercase tracking-wide">Confirm Password</label>
+              <input
+                type="password"
+                value={confirmPassword}
+                onChange={e => setConfirmPassword(e.target.value)}
+                placeholder="••••••••"
+                minLength={6}
+                className="w-full rounded-xl px-4 py-3 text-sm text-yellow-100 placeholder-amber-700 border border-amber-800 focus:border-amber-500 focus:outline-none"
+                style={{ background: '#1a0f00' }}
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={changePassword}
+                disabled={changingPassword || !newPassword || !confirmPassword}
+                className="flex-1 py-2.5 rounded-xl font-bold text-sm text-yellow-900 disabled:opacity-50 active:scale-95"
+                style={{ background: 'linear-gradient(135deg, #F59E0B, #D97706)' }}
+              >
+                {changingPassword ? '...' : 'Update Password'}
+              </button>
+              <button
+                onClick={() => { setShowChangePassword(false); setNewPassword(''); setConfirmPassword('') }}
+                className="flex-1 py-2.5 rounded-xl font-bold text-sm text-amber-400 border border-amber-800"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Sign out */}
